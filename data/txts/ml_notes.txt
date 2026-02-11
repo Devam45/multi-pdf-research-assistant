@@ -1,0 +1,11 @@
+Machine Learning Overview
+
+Machine Learning is a subset of Artificial Intelligence that allows
+systems to learn patterns from data and make predictions without
+explicit programming.
+
+Types of Machine Learning: - Supervised Learning - Unsupervised
+Learning - Reinforcement Learning
+
+Applications: - Fraud detection - Recommendation systems - Medical
+diagnosis

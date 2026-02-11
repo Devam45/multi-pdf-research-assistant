@@ -1,8 +1,9 @@
 from typing import Set, Tuple
+import re
 
 
 # --------------------------------------------------
-# HARD OUT-OF-SCOPE FILTER
+# OUT-OF-SCOPE FILTER
 # --------------------------------------------------
 def is_out_of_scope_query(query: str) -> bool:
     query = query.lower().strip()
@@ -13,15 +14,12 @@ def is_out_of_scope_query(query: str) -> bool:
         "good evening", "good afternoon"
     }
 
-    # Exact greetings
     if query in greetings:
         return True
 
-    # Very short / vague
     if len(query.split()) < 3:
         return True
 
-    # Non-informational questions
     if query.endswith("?") and any(
         word in query for word in ["you", "your", "name"]
     ):
@@ -31,91 +29,87 @@ def is_out_of_scope_query(query: str) -> bool:
 
 
 # --------------------------------------------------
-# CLEANING UTILITIES
+# DETECT LIST / ENUMERATION TYPE QUERIES
 # --------------------------------------------------
-def deduplicate_text(text: str) -> str:
+def is_list_query(query: str) -> bool:
+    query = query.lower()
+    keywords = [
+        "list",
+        "what models",
+        "which models",
+        "show all",
+        "available models",
+        "what are the models"
+    ]
+    return any(k in query for k in keywords)
+
+
+# --------------------------------------------------
+# CLEANING HELPERS
+# --------------------------------------------------
+def normalize_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def strong_deduplicate(text_blocks):
+    """
+    Deduplicate entire chunks using normalized text
+    """
     seen = set()
-    cleaned = []
+    unique = []
 
-    for line in text.splitlines():
-        key = line.strip().lower()
-        if key and key not in seen:
+    for block in text_blocks:
+        key = normalize_text(block).lower()
+        if key not in seen:
             seen.add(key)
-            cleaned.append(line.strip())
+            unique.append(normalize_text(block))
 
-    return "\n".join(cleaned)
-
-
-def remove_fragments(text: str) -> str:
-    cleaned = []
-
-    for line in text.splitlines():
-        line = line.strip()
-
-        if line.lower().startswith(("and ", "or ", "but ")):
-            continue
-
-        if len(line) < 20 and not line.endswith("."):
-            continue
-
-        cleaned.append(line)
-
-    return "\n".join(cleaned)
+    return unique
 
 
-def format_answer(text: str) -> str:
-    formatted = []
-
-    for line in text.splitlines():
-        if line.isupper() or line.endswith(":") or (
-            len(line) < 60 and line.istitle()
-        ):
-            formatted.append(f"\n### {line}")
-        else:
-            formatted.append(line)
-
-    return "\n".join(formatted).strip()
+def format_blocks(blocks):
+    return "\n".join([f"- {block}" for block in blocks])
 
 
 # --------------------------------------------------
-# MAIN ANSWER FUNCTION (USED BY CLI + STREAMLIT)
+# MAIN FUNCTION
 # --------------------------------------------------
 def answer_question(
     vectordb,
     query: str,
-    k: int = 4
+    k: int = 5
 ) -> Tuple[str, Set[str]]:
 
-    # 🚫 HARD STOP — NO RETRIEVAL
+    # 🚫 Out-of-scope handling
     if is_out_of_scope_query(query):
         return (
-            "👋 I’m a **document-based research assistant**.\n\n"
-            "Please ask a question related to the uploaded PDFs.",
+            "👋 I’m a document-based research assistant.\n\n"
+            "Please ask a question related to the uploaded documents.",
             set()
         )
 
-    # 🔍 Retrieval
-    results = vectordb.max_marginal_relevance_search(
-        query=query,
-        k=k,
-        fetch_k=10
-    )
+        # 🎯 Smart retrieval strategy
+    if is_list_query(query):
+        # For list-type questions, return all Excel rows
+        results = vectordb.similarity_search(query="Model:", k=20)
+    else:
+        results = vectordb.similarity_search(query=query, k=k)
 
-    if not results:
-        return "No relevant information found in the documents.", set()
 
-    raw = ""
+    raw_blocks = []
     sources = set()
 
     for doc in results:
-        raw += doc.page_content + "\n\n"
+        cleaned = normalize_text(doc.page_content)
+        raw_blocks.append(cleaned)
+
         src = doc.metadata.get("source")
         if src:
             sources.add(src)
 
-    # 🧹 Post-processing
-    raw = deduplicate_text(raw)
-    raw = remove_fragments(raw)
-    final_answer = format_answer(raw)
+    # Strong deduplication
+    unique_blocks = strong_deduplicate(raw_blocks)
+
+    final_answer = format_blocks(unique_blocks)
 
     return final_answer, sources

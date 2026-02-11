@@ -4,3 +4,6 @@ sentence-transformers
 chromadb
 pypdf
 tqdm
+pandas
+python-pptx
+openpyxl

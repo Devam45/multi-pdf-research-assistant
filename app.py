@@ -2,22 +2,24 @@ import streamlit as st
 import tempfile
 import os
 
-from src.loader import load_pdfs
+from src.multi_loader import load_documents_from_directory
 from src.splitter import split_documents
 from src.embeddings import get_embedding_model
 from src.vectordb import create_vectorstore
 from src.qa import answer_question
 
+
 # --------------------------------------------------
 # Page configuration
 # --------------------------------------------------
 st.set_page_config(
-    page_title="Multi-PDF Research Assistant",
+    page_title="Multi-Document Research Assistant",
     layout="wide"
 )
 
-st.title("📄🧠 Multi-PDF Research Assistant")
-st.caption("Ask questions across multiple PDFs using local RAG (no LLM).")
+st.title("📂🧠 Multi-Document Research Assistant")
+st.caption("Ask questions across multiple document types using local RAG (no LLM).")
+
 
 # --------------------------------------------------
 # Session state initialization
@@ -28,53 +30,69 @@ if "vectordb" not in st.session_state:
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
 
+
 # --------------------------------------------------
-# Sidebar: PDF Upload
+# Sidebar: Document Upload
 # --------------------------------------------------
 with st.sidebar:
-    st.header("📄 Upload PDFs")
+    st.header("📂 Upload Documents")
 
     uploaded_files = st.file_uploader(
-        "Upload one or more PDF files",
-        type=["pdf"],
+        "Upload one or more documents",
+        type=["pdf", "txt", "md", "pptx", "xlsx"],
         accept_multiple_files=True
     )
 
     if uploaded_files and st.session_state.vectordb is None:
-        with st.spinner("Indexing PDFs..."):
-            with tempfile.TemporaryDirectory() as temp_dir:
-                pdf_dir = os.path.join(temp_dir, "pdfs")
-                os.makedirs(pdf_dir, exist_ok=True)
+        with st.spinner("Indexing documents..."):
 
+            # Create temporary directory
+            with tempfile.TemporaryDirectory() as temp_dir:
+
+                # Save uploaded files into temp_dir
                 for file in uploaded_files:
-                    file_path = os.path.join(pdf_dir, file.name)
+                    file_path = os.path.join(temp_dir, file.name)
                     with open(file_path, "wb") as f:
                         f.write(file.read())
 
-                docs = load_pdfs(pdf_dir)
+                # Load documents (recursive)
+                docs = load_documents_from_directory(temp_dir)
+
+                if not docs:
+                    st.error("No valid documents were loaded.")
+                    st.stop()
+
+                # Split into chunks
                 chunks = split_documents(docs)
+
+                # Create embedding model
                 embedding_model = get_embedding_model()
+
+                # Create vector database
                 st.session_state.vectordb = create_vectorstore(
-                    chunks, embedding_model
+                    chunks,
+                    embedding_model
                 )
 
-        st.success("PDFs indexed successfully!")
+        st.success("Documents indexed successfully!")
 
     if st.button("🗑️ Reset Session"):
         st.session_state.vectordb = None
         st.session_state.chat_history = []
-        st.experimental_rerun()
+        st.rerun()
+
 
 # --------------------------------------------------
 # Main Chat Interface
 # --------------------------------------------------
 if st.session_state.vectordb is None:
-    st.info("👈 Upload PDFs from the sidebar to begin.")
+    st.info("👈 Upload documents from the sidebar to begin.")
 else:
     st.markdown("### 💬 Chat")
 
-    # Display chat history
+    # Display previous chat history
     for user_q, assistant_a, sources in st.session_state.chat_history:
+
         with st.chat_message("user"):
             st.write(user_q)
 
@@ -92,13 +110,15 @@ else:
     )
 
     if user_query:
+
         with st.chat_message("user"):
             st.write(user_query)
 
         with st.chat_message("assistant"):
             with st.spinner("Searching documents..."):
                 answer, sources = answer_question(
-                    st.session_state.vectordb, user_query
+                    st.session_state.vectordb,
+                    user_query
                 )
 
             st.markdown(answer)
